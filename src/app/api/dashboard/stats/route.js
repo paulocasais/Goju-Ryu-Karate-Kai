@@ -1,9 +1,13 @@
-import { createServiceClient } from '@/lib/supabase-server'
+import { getAuthContext } from '@/lib/supabase-server'
 import { NextResponse } from 'next/server'
 
-// GET /api/dashboard/stats - Agrega métricas do painel admin
+// GET /api/dashboard/stats - Agrega métricas do painel admin (Admin apenas)
 export async function GET() {
-    const supabase = createServiceClient()
+    const { user, profile, supabase } = await getAuthContext()
+    if (!user) return NextResponse.json({ erro: 'Não autorizado' }, { status: 401 })
+    if (!profile || profile.tipo !== 'admin') {
+        return NextResponse.json({ erro: 'Apenas administradores podem acessar estatísticas do painel' }, { status: 403 })
+    }
 
     const startOfMonth = new Date()
     startOfMonth.setDate(1)

@@ -126,11 +126,11 @@ export async function POST(request) {
         await serviceClient.from('audit_logs').insert({
             user_id: userId,
             user_name: profile.nome || 'Usuario',
-            acao: 'LOGIN',
+            action: 'LOGIN',
             tabela: 'profiles',
             registro_id: userId,
             target: profile.email,
-            descricao: `Login efetuado com sucesso como ${profile.tipo}`
+            description: `Login efetuado com sucesso como ${profile.tipo}`
         })
 
         return NextResponse.json({

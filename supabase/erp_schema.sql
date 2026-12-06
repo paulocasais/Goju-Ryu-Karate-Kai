@@ -82,8 +82,8 @@ CREATE TABLE IF NOT EXISTS public.atletas (
   nome_professor TEXT,
   faixa TEXT,
   modalidades JSONB DEFAULT '[]'::jsonb, -- Lista de { modalidade, graduacao, data_graduacao }
-  senha_temporaria TEXT, -- Armazenada temporariamente no cadastro
-  status TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'pendente', 'suspenso')),
+  registro_federacao TEXT,
+  status TEXT NOT NULL DEFAULT 'pendente' CHECK (status IN ('ativo', 'pendente', 'suspenso', 'reprovado', 'inativo')),
   
   -- Responsável Legal (para menores de idade)
   responsavel_nome TEXT,
@@ -257,16 +257,16 @@ BEGIN
   SELECT raw_user_meta_data INTO user_meta FROM auth.users WHERE id = new.id;
 
   IF new.tipo = 'filial' THEN
-    INSERT INTO public.filiais (id, nome, email, status)
-    VALUES (new.id, new.nome, new.email, new.status)
+    INSERT INTO public.filiais (id, nome, status)
+    VALUES (new.id, new.nome, new.status)
     ON CONFLICT (id) DO NOTHING;
   ELSIF new.tipo = 'atleta' THEN
     INSERT INTO public.atletas (id, email, status, cpf)
     VALUES (
-      new.id, 
-      new.email, 
-      'ativo', -- Atletas são criados como ativos por padrão
-      COALESCE(user_meta->>'cpf', '00000000000') -- CPF provisório ou coletado na criação
+      new.id,
+      new.email,
+      COALESCE(new.status, 'pendente'),
+      COALESCE(NULLIF(user_meta->>'cpf', ''), 'TEMP-' || new.id::text)
     )
     ON CONFLICT (id) DO NOTHING;
   END IF;
@@ -293,93 +293,121 @@ ALTER TABLE public.ranking_pontos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.notificacoes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 
+-- Função auxiliar segura para checar se o usuário atual é administrador ativo
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS BOOLEAN AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = auth.uid() AND tipo = 'admin' AND status = 'ativo'
+  );
+$$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public;
+
 -- 1. Profiles Policies
-CREATE POLICY "Leitura de perfis: qualquer logado" ON public.profiles
-  FOR SELECT USING (auth.role() = 'authenticated');
-  
-CREATE POLICY "Atualização de perfis: próprio usuário ou admin" ON public.profiles
-  FOR UPDATE USING (auth.uid() = id OR (SELECT tipo FROM public.profiles WHERE id = auth.uid()) = 'admin');
+CREATE POLICY "Leitura de perfis: próprio usuário ou admin" ON public.profiles
+  FOR SELECT USING (auth.uid() = id OR public.is_admin());
+
+CREATE POLICY "Atualização de perfis: próprio usuário sem elevar privilégio ou admin" ON public.profiles
+  FOR UPDATE
+  USING (auth.uid() = id OR public.is_admin())
+  WITH CHECK (
+    public.is_admin()
+    OR (
+      auth.uid() = id
+      AND tipo = (SELECT p.tipo FROM public.profiles p WHERE p.id = auth.uid())
+      AND status = (SELECT p.status FROM public.profiles p WHERE p.id = auth.uid())
+    )
+  );
 
 -- 2. Filiais Policies
 CREATE POLICY "Leitura de filiais: público geral para filiais ativas" ON public.filiais
-  FOR SELECT USING (status = 'ativo' OR auth.role() = 'authenticated');
+  FOR SELECT USING (status = 'ativo' OR auth.uid() = id OR public.is_admin());
 
-CREATE POLICY "Inserção/Atualização: próprio gerente ou admin" ON public.filiais
-  FOR ALL USING (auth.uid() = id OR (SELECT tipo FROM public.profiles WHERE id = auth.uid()) = 'admin');
+CREATE POLICY "Atualização de filiais: própria filial sem alterar status ou admin" ON public.filiais
+  FOR UPDATE
+  USING (auth.uid() = id OR public.is_admin())
+  WITH CHECK (
+    public.is_admin()
+    OR (
+      auth.uid() = id
+      AND status = (SELECT f.status FROM public.filiais f WHERE f.id = auth.uid())
+    )
+  );
+
+CREATE POLICY "Inserção/Exclusão de filiais: apenas admin" ON public.filiais
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- 3. Atletas Policies
 CREATE POLICY "Leitura de atletas: próprio atleta, instrutor da filial ou admin" ON public.atletas
   FOR SELECT USING (
-    auth.uid() = id 
-    OR filial_id = auth.uid() 
-    OR (SELECT tipo FROM public.profiles WHERE id = auth.uid()) = 'admin'
+    auth.uid() = id
+    OR filial_id = auth.uid()
+    OR public.is_admin()
   );
 
-CREATE POLICY "Escrita de atletas: próprio atleta, filial do atleta ou admin" ON public.atletas
-  FOR ALL USING (
-    auth.uid() = id 
-    OR filial_id = auth.uid() 
-    OR (SELECT tipo FROM public.profiles WHERE id = auth.uid()) = 'admin'
+CREATE POLICY "Atualização de atletas: próprio atleta sem alterar status ou admin" ON public.atletas
+  FOR UPDATE
+  USING (auth.uid() = id OR filial_id = auth.uid() OR public.is_admin())
+  WITH CHECK (
+    public.is_admin()
+    OR (
+      (auth.uid() = id OR filial_id = auth.uid())
+      AND status = (SELECT a.status FROM public.atletas a WHERE a.id = atletas.id)
+    )
   );
+
+CREATE POLICY "Inserção/Exclusão de atletas: apenas admin" ON public.atletas
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- 4. Exames Policies
 CREATE POLICY "Leitura de exames: todos logados" ON public.exames
   FOR SELECT USING (auth.role() = 'authenticated');
 
 CREATE POLICY "Escrita de exames: apenas admin" ON public.exames
-  FOR ALL USING ((SELECT tipo FROM public.profiles WHERE id = auth.uid()) = 'admin');
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- 5. Exames Candidatos Policies
 CREATE POLICY "Leitura candidaturas: próprio atleta, filial dele ou admin" ON public.exames_candidatos
   FOR SELECT USING (
     atleta_id = auth.uid()
     OR (SELECT filial_id FROM public.atletas WHERE id = atleta_id) = auth.uid()
-    OR (SELECT tipo FROM public.profiles WHERE id = auth.uid()) = 'admin'
+    OR public.is_admin()
   );
 
-CREATE POLICY "Inscrição candidaturas: próprio atleta, filial dele ou admin" ON public.exames_candidatos
-  FOR ALL USING (
-    atleta_id = auth.uid()
-    OR (SELECT filial_id FROM public.atletas WHERE id = atleta_id) = auth.uid()
-    OR (SELECT tipo FROM public.profiles WHERE id = auth.uid()) = 'admin'
-  );
+CREATE POLICY "Escrita candidaturas: apenas admin direto no banco (demais via API)" ON public.exames_candidatos
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- 6. Certificados Policies
 CREATE POLICY "Leitura pública de certificados por código de validação" ON public.certificados
   FOR SELECT USING (true);
 
 CREATE POLICY "Escrita de certificados: apenas admin" ON public.certificados
-  FOR ALL USING ((SELECT tipo FROM public.profiles WHERE id = auth.uid()) = 'admin');
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- 7. Pagamentos Policies
 CREATE POLICY "Leitura pagamentos: próprio atleta, filial dele ou admin" ON public.pagamentos
   FOR SELECT USING (
     atleta_id = auth.uid()
     OR filial_id = auth.uid()
-    OR (SELECT tipo FROM public.profiles WHERE id = auth.uid()) = 'admin'
+    OR public.is_admin()
   );
 
-CREATE POLICY "Escrita de pagamentos: próprio atleta/filial (upload comprovante) ou admin" ON public.pagamentos
-  FOR ALL USING (
-    atleta_id = auth.uid()
-    OR filial_id = auth.uid()
-    OR (SELECT tipo FROM public.profiles WHERE id = auth.uid()) = 'admin'
-  );
+CREATE POLICY "Escrita de pagamentos: apenas admin direto no banco" ON public.pagamentos
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- 8. Ranking Pontos Policies
 CREATE POLICY "Leitura de ranking: pública" ON public.ranking_pontos
   FOR SELECT USING (true);
 
 CREATE POLICY "Escrita de ranking: apenas admin" ON public.ranking_pontos
-  FOR ALL USING ((SELECT tipo FROM public.profiles WHERE id = auth.uid()) = 'admin');
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- 9. Notificações Policies
 CREATE POLICY "Gerenciamento de notificações: própria conta" ON public.notificacoes
-  FOR ALL USING (user_id = auth.uid());
+  FOR ALL USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
 
 -- 10. Audit Logs Policies
 CREATE POLICY "Leitura de logs: apenas admin" ON public.audit_logs
-  FOR SELECT USING ((SELECT tipo FROM public.profiles WHERE id = auth.uid()) = 'admin');
+  FOR SELECT USING (public.is_admin());
 
 -- ========================================================
 -- 11. NOTÍCIAS (noticias)
@@ -419,16 +447,16 @@ ALTER TABLE public.noticias ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.eventos ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "Leitura de noticias: todos para publicadas" ON public.noticias
-  FOR SELECT USING (publicado = true OR auth.role() = 'authenticated');
+  FOR SELECT USING (publicado = true OR public.is_admin());
 
 CREATE POLICY "Escrita de noticias: apenas admin" ON public.noticias
-  FOR ALL USING ((SELECT tipo FROM public.profiles WHERE id = auth.uid()) = 'admin');
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 CREATE POLICY "Leitura de eventos: todos" ON public.eventos
   FOR SELECT USING (true);
 
 CREATE POLICY "Escrita de eventos: apenas admin" ON public.eventos
-  FOR ALL USING ((SELECT tipo FROM public.profiles WHERE id = auth.uid()) = 'admin');
+  FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- ========================================================
 -- 13. TRIGGERS DE AUDITORIA AUTOMÁTICA

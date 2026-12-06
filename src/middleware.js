@@ -6,9 +6,16 @@ export async function middleware(request) {
   const { pathname } = request.nextUrl
   const isAuthPage = pathname.startsWith('/auth')
   const isWaitingPage = pathname === '/auth/aguardando-aprovacao'
+  const isResetPage = pathname === '/auth/redefinir-senha'
 
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
-    console.warn('⚠️ Supabase environment variables (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY) are missing or empty in .env.local! Middleware auth checks are bypassed.');
+    if (process.env.NODE_ENV === 'production') {
+      console.error('❌ Variáveis do Supabase ausentes em produção! Bloqueando acesso protegido.');
+      if (isAuthPage) return supabaseResponse
+      return NextResponse.redirect(new URL('/auth/entrar', request.url))
+    }
+
+    console.warn('⚠️ Supabase environment variables (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY) are missing or empty in .env.local! Using dev mock session.');
     
     const mockSession = request.cookies.get('sb-mock-session')?.value;
 
@@ -25,8 +32,8 @@ export async function middleware(request) {
       return NextResponse.redirect(new URL('/auth/aguardando-aprovacao', request.url))
     }
 
-    // Redirect logged-in active users away from auth pages (except waiting page)
-    if (isAuthPage && !isWaitingPage) {
+    // Redirect logged-in active users away from auth pages (except waiting/reset pages)
+    if (isAuthPage && !isWaitingPage && !isResetPage) {
       return NextResponse.redirect(new URL('/home', request.url))
     }
 
@@ -96,8 +103,8 @@ export async function middleware(request) {
     return NextResponse.redirect(new URL('/auth/entrar', request.url))
   }
 
-  // If logged in and active, redirect away from auth pages
-  if (isAuthPage && !isWaitingPage) {
+  // If logged in and active, redirect away from auth pages (except waiting/reset pages)
+  if (isAuthPage && !isWaitingPage && !isResetPage) {
     return NextResponse.redirect(new URL('/home', request.url))
   }
 

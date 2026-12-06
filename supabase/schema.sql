@@ -69,26 +69,38 @@ ALTER TABLE gallery_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE contacts ENABLE ROW LEVEL SECURITY;
 
--- site_content: público pode ler, admin pode escrever
+-- site_content: público pode ler, apenas admin pode escrever
 CREATE POLICY "site_content_read" ON site_content FOR SELECT USING (true);
-CREATE POLICY "site_content_write" ON site_content FOR ALL USING (auth.role() = 'authenticated');
+CREATE POLICY "site_content_write" ON site_content FOR ALL
+  USING (EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND tipo = 'admin' AND status = 'ativo'))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND tipo = 'admin' AND status = 'ativo'));
 
--- team_members: público pode ler, admin pode escrever
+-- team_members: público pode ler, apenas admin pode escrever
 CREATE POLICY "team_members_read" ON team_members FOR SELECT USING (true);
-CREATE POLICY "team_members_write" ON team_members FOR ALL USING (auth.role() = 'authenticated');
+CREATE POLICY "team_members_write" ON team_members FOR ALL
+  USING (EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND tipo = 'admin' AND status = 'ativo'))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND tipo = 'admin' AND status = 'ativo'));
 
--- gallery_items: público pode ler, admin pode escrever
+-- gallery_items: público pode ler, apenas admin pode escrever
 CREATE POLICY "gallery_items_read" ON gallery_items FOR SELECT USING (true);
-CREATE POLICY "gallery_items_write" ON gallery_items FOR ALL USING (auth.role() = 'authenticated');
+CREATE POLICY "gallery_items_write" ON gallery_items FOR ALL
+  USING (EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND tipo = 'admin' AND status = 'ativo'))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND tipo = 'admin' AND status = 'ativo'));
 
--- events: público pode ler, admin pode escrever
+-- events: público pode ler, apenas admin pode escrever
 CREATE POLICY "events_read" ON events FOR SELECT USING (true);
-CREATE POLICY "events_write" ON events FOR ALL USING (auth.role() = 'authenticated');
+CREATE POLICY "events_write" ON events FOR ALL
+  USING (EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND tipo = 'admin' AND status = 'ativo'))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND tipo = 'admin' AND status = 'ativo'));
 
--- contacts: somente autenticados podem ler, qualquer um pode inserir (formulário público)
+-- contacts: somente admin pode ler/atualizar/excluir, qualquer um pode inserir (formulário público)
 CREATE POLICY "contacts_insert" ON contacts FOR INSERT WITH CHECK (true);
-CREATE POLICY "contacts_read" ON contacts FOR SELECT USING (auth.role() = 'authenticated');
-CREATE POLICY "contacts_delete" ON contacts FOR DELETE USING (auth.role() = 'authenticated');
+CREATE POLICY "contacts_read" ON contacts FOR SELECT
+  USING (EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND tipo = 'admin' AND status = 'ativo'));
+CREATE POLICY "contacts_update" ON contacts FOR UPDATE
+  USING (EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND tipo = 'admin' AND status = 'ativo'));
+CREATE POLICY "contacts_delete" ON contacts FOR DELETE
+  USING (EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND tipo = 'admin' AND status = 'ativo'));
 
 -- ============================================
 -- DADOS INICIAIS (conteúdo padrão)

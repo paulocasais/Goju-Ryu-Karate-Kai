@@ -1,5 +1,6 @@
 import { AuthProvider } from '@/context/AuthContext'
 import { TransitionProvider } from '@/components/PageTransition'
+import { Toaster } from 'sonner'
 import './globals.css'
 
 export const metadata = {
@@ -24,6 +25,7 @@ export default function RootLayout({ children }) {
           <TransitionProvider>
             {children}
           </TransitionProvider>
+          <Toaster richColors position="top-right" theme="dark" />
         </AuthProvider>
       </body>
     </html>

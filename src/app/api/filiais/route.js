@@ -1,9 +1,11 @@
-import { createServiceClient } from '@/lib/supabase-server'
+import { getAuthContext, createServiceClient } from '@/lib/supabase-server'
 import { NextResponse } from 'next/server'
 
-// GET /api/filiais - Lista todas as filiais com filtros
+// GET /api/filiais - Lista filiais (público/atleta vê apenas ativas sem PII; admin vê tudo)
 export async function GET(request) {
-    const supabase = createServiceClient()
+    const { profile, supabase } = await getAuthContext()
+    const isAdmin = profile?.tipo === 'admin'
+
     const { searchParams } = new URL(request.url)
     const status = searchParams.get('status')
     const tipo = searchParams.get('tipo')
@@ -11,22 +13,30 @@ export async function GET(request) {
     const limit = parseInt(searchParams.get('limit') || '20')
     const offset = (page - 1) * limit
 
-    let query = supabase
-        .from('filiais')
-        .select(`
+    const selectFields = isAdmin
+        ? `
             *,
             profiles!id (
                 nome,
                 email,
                 telefone
             )
-        `, { count: 'exact' })
+        `
+        : 'id, nome, nome_fantasia, tipo, status, municipio, estado'
+
+    let query = supabase
+        .from('filiais')
+        .select(selectFields, { count: 'exact' })
         .order('created_at', { ascending: false })
 
-    if (status) {
+    if (!isAdmin) {
+        // Não-admins só podem visualizar filiais ativas
+        query = query.eq('status', 'ativo')
+    } else if (status) {
         const mappedStatus = status === 'aprovado' ? 'ativo' : status
         query = query.eq('status', mappedStatus)
     }
+
     if (tipo) query = query.eq('tipo', tipo)
 
     query = query.range(offset, offset + limit - 1)
@@ -35,12 +45,23 @@ export async function GET(request) {
 
     if (error) return NextResponse.json({ erro: error.message }, { status: 500 })
 
-    // Map profile details directly to filial object for frontend compatibility
-    const formattedFiliais = (data || []).map(filial => ({
-        ...filial,
-        email: filial.profiles?.email || '',
-        telefone: filial.profiles?.telefone || ''
-    }))
+    const formattedFiliais = (data || []).map(filial => (
+        isAdmin
+            ? {
+                ...filial,
+                email: filial.profiles?.email || '',
+                telefone: filial.profiles?.telefone || ''
+            }
+            : {
+                id: filial.id,
+                nome: filial.nome,
+                nome_fantasia: filial.nome_fantasia || null,
+                tipo: filial.tipo || null,
+                status: filial.status,
+                municipio: filial.municipio || null,
+                estado: filial.estado || null,
+            }
+    ))
 
     return NextResponse.json({
         filiais: formattedFiliais,
@@ -58,6 +79,10 @@ export async function POST(request) {
 
     if (!body.email || !body.nome || !body.senha) {
         return NextResponse.json({ erro: 'Nome, Email e Senha são obrigatórios' }, { status: 400 })
+    }
+
+    if (String(body.senha).length < 6) {
+        return NextResponse.json({ erro: 'A senha deve ter pelo menos 6 caracteres' }, { status: 400 })
     }
 
     // Check if the user already exists in profiles (by email)

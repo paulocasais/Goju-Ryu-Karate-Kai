@@ -4,6 +4,18 @@ import { useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { ChevronDown } from 'lucide-react'
 
+function sanitizeHeroTitle(html) {
+  if (!html) return ''
+  // Permite apenas tags seguras de destaque (<span class="text-primary"> e <br/>)
+  return String(html)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/&lt;br\s*\/?&gt;/gi, '<br/>')
+    .replace(/&lt;span\s+class=(?:"|')text-primary(?:"|')&gt;/gi, '<span class="text-primary">')
+    .replace(/&lt;\/span&gt;/gi, '</span>')
+}
+
 export default function HeroVideo({ title, subtitle, description, ctaLabel, ctaHref, videoUrl }) {
   const videoRef = useRef(null)
 
@@ -51,7 +63,7 @@ export default function HeroVideo({ title, subtitle, description, ctaLabel, ctaH
         {/* Main title */}
         <h1 className="font-cinzel text-5xl md:text-7xl lg:text-8xl font-bold text-white leading-tight mb-6 animate-fade-up">
           {title ? (
-            <span dangerouslySetInnerHTML={{ __html: title }} />
+            <span dangerouslySetInnerHTML={{ __html: sanitizeHeroTitle(title) }} />
           ) : (
             <>
               Karatê{' '}

@@ -81,7 +81,24 @@ export async function POST(request) {
       return NextResponse.json({ erro: 'Arquivo muito grande. Máximo: 10MB' }, { status: 400 })
     }
 
-    const ext = arquivo.name.split('.').pop()
+    // Validação de extensão e tipo MIME permitidos
+    const ALLOWED_EXTENSIONS = new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'png', 'jpg', 'jpeg', 'webp'])
+    const ALLOWED_MIME_PREFIXES = [
+      'application/pdf',
+      'application/msword',
+      'application/vnd.openxmlformats-officedocument.',
+      'application/vnd.ms-',
+      'text/plain',
+      'image/png',
+      'image/jpeg',
+      'image/webp',
+    ]
+    const ext = String(arquivo.name.split('.').pop() || '').toLowerCase()
+    const mimeOk = !arquivo.type || ALLOWED_MIME_PREFIXES.some((prefix) => arquivo.type.startsWith(prefix))
+    if (!ALLOWED_EXTENSIONS.has(ext) || !mimeOk) {
+      return NextResponse.json({ erro: 'Tipo de arquivo não permitido. Envie PDF, documento Office, TXT ou imagem.' }, { status: 400 })
+    }
+
     const nomeUnico = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
     const buffer = await arquivo.arrayBuffer()
 

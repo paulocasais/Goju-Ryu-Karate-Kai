@@ -1,13 +1,20 @@
-import { createServiceClient } from '@/lib/supabase-server'
+import { getAuthContext } from '@/lib/supabase-server'
 import { NextResponse } from 'next/server'
 
-// GET /api/auditoria - Busca logs de auditoria (retorna array direto)
+const VALID_ACTIONS = new Set(['INSERT', 'UPDATE', 'DELETE', 'LOGIN', 'LOGOUT'])
+
+// GET /api/auditoria - Busca logs de auditoria (Admin apenas; retorna array direto)
 export async function GET(request) {
-    const supabase = createServiceClient()
+    const { user, profile, supabase } = await getAuthContext()
+    if (!user) return NextResponse.json({ erro: 'Não autorizado' }, { status: 401 })
+    if (!profile || profile.tipo !== 'admin') {
+        return NextResponse.json({ erro: 'Apenas administradores podem consultar logs de auditoria' }, { status: 403 })
+    }
+
     const { searchParams } = new URL(request.url)
     const tabela = searchParams.get('tabela')
     const acao = searchParams.get('acao')
-    const limit = parseInt(searchParams.get('limit') || '100')
+    const limit = Math.min(parseInt(searchParams.get('limit') || '100'), 500)
 
     let query = supabase
         .from('audit_logs')
@@ -29,33 +36,41 @@ export async function GET(request) {
     return NextResponse.json(data || [])
 }
 
-// POST /api/auditoria - Registra log manualmente (client-side)
+// POST /api/auditoria - Registra log manualmente (autenticado; autor derivado da sessão)
 export async function POST(request) {
-    const supabase = createServiceClient()
-    const body = await request.json()
+    const { user, profile, supabase } = await getAuthContext()
+    if (!user) return NextResponse.json({ erro: 'Não autorizado' }, { status: 401 })
 
+    const body = await request.json()
     const {
         tabela,
         registro_id,
         acao,
+        action,
         dados_anteriores,
         dados_novos,
-        user_id,
-        user_name,
-        descricao
+        target,
+        descricao,
+        description
     } = body
+
+    const resolvedAction = String(action || acao || '').toUpperCase()
+    if (!VALID_ACTIONS.has(resolvedAction)) {
+        return NextResponse.json({ erro: 'Ação de auditoria inválida' }, { status: 400 })
+    }
 
     const { data, error } = await supabase
         .from('audit_logs')
         .insert({
-            tabela,
-            registro_id,
-            action: acao,
+            tabela: tabela || null,
+            registro_id: registro_id ? String(registro_id) : null,
+            action: resolvedAction,
+            target: target || null,
             dados_anteriores: dados_anteriores || null,
             dados_novos: dados_novos || null,
-            user_id: user_id || null,
-            user_name: user_name || null,
-            descricao: descricao || null,
+            user_id: user.id,
+            user_name: profile?.nome || user.email || 'Usuario',
+            description: description || descricao || null,
             created_at: new Date().toISOString()
         })
         .select()

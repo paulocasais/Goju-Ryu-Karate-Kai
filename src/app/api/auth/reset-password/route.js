@@ -1,19 +1,24 @@
 import { createClient } from '@/lib/supabase-server'
 import { NextResponse } from 'next/server'
 
-// GET /api/auth/reset-password - Valida se o token de recuperação é válido
+// GET /api/auth/reset-password - Valida o token de recuperação e inicia a sessão de recovery
 export async function GET(request) {
     try {
         const { searchParams } = new URL(request.url)
         const token = searchParams.get('token')
+        const supabase = createClient()
+
+        // Se a sessão de recuperação já foi estabelecida anteriormente (ex.: reload da página), mantém válido
+        const { data: { user: existingUser } } = await supabase.auth.getUser()
+        if (existingUser) {
+            return NextResponse.json({ valido: true })
+        }
 
         if (!token) {
             return NextResponse.json({ valido: false })
         }
 
-        const supabase = createClient()
-
-        // Valida o token do tipo recovery. Se válido, inicia a sessão
+        // Valida o token do tipo recovery. Se válido, inicia a sessão via cookie
         const { error } = await supabase.auth.verifyOtp({
             token_hash: token,
             type: 'recovery'
@@ -42,8 +47,13 @@ export async function POST(request) {
 
         const supabase = createClient()
 
-        // Se o token for fornecido, autentica o usuário com ele primeiro
-        if (token) {
+        // Verifica se já existe sessão válida (criada no GET); só consome o token se ainda não houver sessão
+        const { data: { user: existingUser } } = await supabase.auth.getUser()
+
+        if (!existingUser) {
+            if (!token) {
+                return NextResponse.json({ erro: 'Sessão de recuperação ausente ou expirada. Solicite outro link.' }, { status: 401 })
+            }
             const { error: verifyError } = await supabase.auth.verifyOtp({
                 token_hash: token,
                 type: 'recovery'

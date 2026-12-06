@@ -1,18 +1,10 @@
-import { createServiceClient } from '@/lib/supabase-server'
+import { getAuthContext, escapeHtml } from '@/lib/supabase-server'
 import { NextResponse } from 'next/server'
 
 export async function POST(request) {
     try {
-        const supabase = createServiceClient()
-        const { data: { user: currentUser } } = await supabase.auth.getUser()
+        const { user: currentUser, profile, supabase } = await getAuthContext()
         if (!currentUser) return NextResponse.json({ erro: 'Não autorizado' }, { status: 401 })
-
-        // Check user profile
-        const { data: profile } = await supabase
-            .from('profiles')
-            .select('nome, tipo')
-            .eq('id', currentUser.id)
-            .single()
 
         if (!profile || profile.tipo !== 'admin') {
             return NextResponse.json({ erro: 'Apenas administradores podem responder mensagens' }, { status: 403 })
@@ -50,7 +42,7 @@ export async function POST(request) {
                     subject: assunto || 'Re: Goju-Ryu Karate Kai',
                     text: mensagem,
                     html: `<div style="font-family: sans-serif; line-height: 1.6; color: #333;">
-                        <p>${mensagem.replace(/\n/g, '<br>')}</p>
+                        <p>${escapeHtml(mensagem).replace(/\n/g, '<br>')}</p>
                         <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;"/>
                         <p style="font-size: 12px; color: #777;">
                             Esta é uma resposta oficial da <strong>Associação Goju-Ryu Karate Kai</strong>.<br/>

@@ -7,6 +7,7 @@ import ProgramasSection from '@/components/sections/ProgramasSection'
 import MetodoSection from '@/components/sections/MetodoSection'
 import StatsSection from '@/components/sections/StatsSection'
 import ContatoSection from '@/components/sections/ContatoSection'
+import { createClient } from '@/lib/supabase-server'
 
 // Fallback content (replaced by DB content when available)
 const defaultContent = {
@@ -21,12 +22,15 @@ const defaultContent = {
 }
 
 async function getContent() {
-  // Dynamic content from Supabase
-  // When Supabase is connected, fetch content here
-  // const supabase = createClient()
-  // const { data } = await supabase.from('site_content').select('*').eq('page', 'home')
-  // return Object.fromEntries(data?.map(r => [r.key, r.value]) || [])
-  return defaultContent
+  try {
+    const supabase = createClient()
+    const { data, error } = await supabase.from('site_content').select('key, value').eq('page', 'home')
+    if (error || !data || data.length === 0) return defaultContent
+    const dbContent = Object.fromEntries(data.map((r) => [r.key, r.value]))
+    return { ...defaultContent, ...dbContent }
+  } catch {
+    return defaultContent
+  }
 }
 
 export default async function HomePage() {

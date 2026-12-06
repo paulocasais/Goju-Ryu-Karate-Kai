@@ -1,10 +1,12 @@
-import { createServiceClient } from '@/lib/supabase-server'
+import { getAuthContext } from '@/lib/supabase-server'
 import { NextResponse } from 'next/server'
 
 // GET /api/atletas/[id]
 export async function GET(request, { params }) {
     const { id } = params
-    const supabase = createServiceClient()
+    const { user, profile, supabase } = await getAuthContext()
+    if (!user) return NextResponse.json({ erro: 'Não autorizado' }, { status: 401 })
+    if (!profile) return NextResponse.json({ erro: 'Perfil não encontrado' }, { status: 404 })
 
     const { data, error } = await supabase
         .from('atletas')
@@ -32,7 +34,15 @@ export async function GET(request, { params }) {
         .eq('id', id)
         .single()
 
-    if (error) return NextResponse.json({ erro: error.message }, { status: 404 })
+    if (error || !data) return NextResponse.json({ erro: error?.message || 'Atleta não encontrado' }, { status: 404 })
+
+    const isAdmin = profile.tipo === 'admin'
+    const isOwner = user.id === id
+    const isOwnFilial = profile.tipo === 'filial' && data.filial_id === user.id
+
+    if (!isAdmin && !isOwner && !isOwnFilial) {
+        return NextResponse.json({ erro: 'Acesso negado' }, { status: 403 })
+    }
 
     const mapped = {
         ...data,
@@ -48,16 +58,46 @@ export async function GET(request, { params }) {
 // PATCH /api/atletas/[id]
 export async function PATCH(request, { params }) {
     const { id } = params
-    const supabase = createServiceClient()
+    const { user, profile, supabase } = await getAuthContext()
+    if (!user) return NextResponse.json({ erro: 'Não autorizado' }, { status: 401 })
+    if (!profile) return NextResponse.json({ erro: 'Perfil não encontrado' }, { status: 404 })
+
+    const { data: existingAtleta } = await supabase
+        .from('atletas')
+        .select('id, filial_id')
+        .eq('id', id)
+        .maybeSingle()
+
+    if (!existingAtleta) {
+        return NextResponse.json({ erro: 'Atleta não encontrado' }, { status: 404 })
+    }
+
+    const isAdmin = profile.tipo === 'admin'
+    const isOwner = user.id === id
+    const isOwnFilial = profile.tipo === 'filial' && existingAtleta.filial_id === user.id
+
+    if (!isAdmin && !isOwner && !isOwnFilial) {
+        return NextResponse.json({ erro: 'Acesso negado' }, { status: 403 })
+    }
+
     const body = await request.json()
+
+    // Somente administradores podem alterar status de aprovação/suspensão
+    if (body.status !== undefined && !isAdmin) {
+        return NextResponse.json({ erro: 'Apenas administradores podem alterar o status do atleta' }, { status: 403 })
+    }
+
+    const normalizedStatus = body.status !== undefined
+        ? (body.status === 'aprovado' ? 'ativo' : (body.status === 'reprovado' ? 'reprovado' : body.status))
+        : undefined
 
     // 1. Update profiles table if name/email/phone/status is updated
     const profileUpdatePayload = {}
-    if (body.nome) profileUpdatePayload.nome = body.nome
-    if (body.email) profileUpdatePayload.email = body.email
-    if (body.telefone) profileUpdatePayload.telefone = body.telefone
-    if (body.status) {
-        profileUpdatePayload.status = body.status === 'aprovado' ? 'ativo' : (body.status === 'reprovado' ? 'reprovado' : body.status)
+    if (body.nome !== undefined) profileUpdatePayload.nome = body.nome
+    if (body.email !== undefined && isAdmin) profileUpdatePayload.email = body.email
+    if (body.telefone !== undefined) profileUpdatePayload.telefone = body.telefone
+    if (normalizedStatus !== undefined && isAdmin) {
+        profileUpdatePayload.status = normalizedStatus
     }
 
     if (Object.keys(profileUpdatePayload).length > 0) {
@@ -66,17 +106,15 @@ export async function PATCH(request, { params }) {
             .from('profiles')
             .update(profileUpdatePayload)
             .eq('id', id)
-        
+
         if (profileError) return NextResponse.json({ erro: profileError.message }, { status: 500 })
     }
 
     // Update Auth Metadata if needed
-    if (body.nome || body.status || body.cpf) {
+    if (body.nome || (normalizedStatus && isAdmin) || body.cpf) {
         const authMeta = {}
         if (body.nome) authMeta.nome = body.nome
-        if (body.status) {
-            authMeta.status = body.status === 'aprovado' ? 'ativo' : (body.status === 'reprovado' ? 'reprovado' : body.status)
-        }
+        if (normalizedStatus && isAdmin) authMeta.status = normalizedStatus
         if (body.cpf) authMeta.cpf = body.cpf
         try {
             await supabase.auth.admin.updateUserById(id, {
@@ -87,22 +125,24 @@ export async function PATCH(request, { params }) {
         }
     }
 
-    // Sync faixa in the database with the first modality's graduation
-    const firstGraduacao = body.modalidades?.[0]?.graduacao || body.faixa || undefined
+    // Sync faixa only when modalidades or faixa is explicitly provided
+    const firstGraduacao = Array.isArray(body.modalidades)
+        ? (body.modalidades[0]?.graduacao ?? body.faixa)
+        : body.faixa
 
-    // 2. Update atletas details
+    // 2. Update atletas details (somente campos enviados no payload)
     const atletaUpdatePayload = {
         sexo: body.sexo,
         data_nascimento: body.data_nascimento,
         telefone: body.telefone,
-        email: body.email,
+        email: isAdmin ? body.email : undefined,
         endereco: body.endereco,
         cidade: body.cidade,
         uf: body.uf,
         nome_professor: body.nome_professor,
-        modalidades: body.modalidades || [],
-        faixa: firstGraduacao,
-        status: body.status === 'aprovado' ? 'ativo' : (body.status === 'reprovado' ? 'reprovado' : body.status),
+        modalidades: (isAdmin || isOwnFilial) ? body.modalidades : undefined,
+        faixa: (isAdmin || isOwnFilial) ? firstGraduacao : undefined,
+        status: isAdmin ? normalizedStatus : undefined,
         cpf: body.cpf,
         filial_id: body.filial_id,
         responsavel_nome: body.responsavel_nome,
@@ -112,7 +152,7 @@ export async function PATCH(request, { params }) {
         updated_at: new Date().toISOString()
     }
 
-    // Clean up undefined properties to avoid deleting values in Postgres
+    // Clean up undefined properties to avoid overwriting values in Postgres
     Object.keys(atletaUpdatePayload).forEach(key => {
         if (atletaUpdatePayload[key] === undefined) {
             delete atletaUpdatePayload[key]
@@ -153,10 +193,25 @@ export async function PATCH(request, { params }) {
     return NextResponse.json(updatedAtleta)
 }
 
-// DELETE /api/atletas/[id] - Soft delete
+// DELETE /api/atletas/[id] - Soft delete (Admin only)
 export async function DELETE(request, { params }) {
     const { id } = params
-    const supabase = createServiceClient()
+    const { user, profile, supabase } = await getAuthContext()
+    if (!user) return NextResponse.json({ erro: 'Não autorizado' }, { status: 401 })
+    if (!profile || profile.tipo !== 'admin') {
+        return NextResponse.json({ erro: 'Apenas administradores podem desativar atletas' }, { status: 403 })
+    }
+
+    // Garante que o alvo realmente é um atleta (evita suspender admin/filial por engano)
+    const { data: targetAtleta } = await supabase
+        .from('atletas')
+        .select('id')
+        .eq('id', id)
+        .maybeSingle()
+
+    if (!targetAtleta) {
+        return NextResponse.json({ erro: 'Atleta não encontrado' }, { status: 404 })
+    }
 
     const { error: profileError } = await supabase
         .from('profiles')
@@ -165,7 +220,7 @@ export async function DELETE(request, { params }) {
 
     const { error: atletaError } = await supabase
         .from('atletas')
-        .update({ status: 'inativo', updated_at: new Date().toISOString() })
+        .update({ status: 'suspenso', updated_at: new Date().toISOString() })
         .eq('id', id)
 
     if (profileError || atletaError) {

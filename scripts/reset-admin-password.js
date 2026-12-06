@@ -17,11 +17,21 @@ envContent.split('\n').forEach(line => {
 
 const supabase = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);
 
-const ADMIN_ID = '6513aa27-452f-462e-8f5a-b3f2052612f9';
-const NEW_PASSWORD = 'Admin123!';
+const ADMIN_ID = process.argv[2] || process.env.ADMIN_ID;
+const NEW_PASSWORD = process.argv[3] || process.env.NEW_ADMIN_PASSWORD;
+
+if (!ADMIN_ID || !NEW_PASSWORD) {
+  console.error('Uso: node scripts/reset-admin-password.js <ADMIN_UUID> <NOVA_SENHA>');
+  process.exit(1);
+}
+
+if (NEW_PASSWORD.length < 8) {
+  console.error('A nova senha deve ter pelo menos 8 caracteres.');
+  process.exit(1);
+}
 
 async function run() {
-  console.log(`Atualizando a senha do Super Administrador (ID: ${ADMIN_ID}) para "${NEW_PASSWORD}"...`);
+  console.log(`Atualizando a senha do Super Administrador (ID: ${ADMIN_ID})...`);
   
   const { data, error } = await supabase.auth.admin.updateUserById(
     ADMIN_ID,

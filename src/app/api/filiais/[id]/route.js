@@ -1,10 +1,17 @@
-import { createClient, createServiceClient } from '@/lib/supabase-server'
+import { getAuthContext } from '@/lib/supabase-server'
 import { NextResponse } from 'next/server'
 
 // GET /api/filiais/[id]
 export async function GET(request, { params }) {
     const { id } = params
-    const supabase = createServiceClient()
+    const { user, profile, supabase } = await getAuthContext()
+    if (!user) return NextResponse.json({ erro: 'Não autorizado' }, { status: 401 })
+    if (!profile) return NextResponse.json({ erro: 'Perfil não encontrado' }, { status: 404 })
+
+    const isAdmin = profile.tipo === 'admin'
+    if (!isAdmin && user.id !== id) {
+        return NextResponse.json({ erro: 'Acesso negado' }, { status: 403 })
+    }
 
     const { data, error } = await supabase
         .from('filiais')
@@ -32,21 +39,30 @@ export async function GET(request, { params }) {
 
 // PATCH /api/filiais/[id]
 // Suporta dois modos:
-//   1. Modo Admin (body tem `status`) — aprovação/reprovação de filial
-//   2. Modo Filial (body tem campos de perfil) — auto-edição autenticada
+//   1. Modo Admin (body tem `status`) — aprovação/reprovação de filial (Admin apenas)
+//   2. Modo Filial (body tem campos de perfil) — auto-edição autenticada ou Admin
 export async function PATCH(request, { params }) {
     const { id } = params
+    const { user, profile, supabase } = await getAuthContext()
+    if (!user) return NextResponse.json({ erro: 'Não autorizado' }, { status: 401 })
+    if (!profile) return NextResponse.json({ erro: 'Perfil não encontrado' }, { status: 404 })
+
+    const isAdmin = profile.tipo === 'admin'
     const body = await request.json()
     const { status, motivo_reprovacao, ...perfilFields } = body
 
     // ── Modo Admin: atualização de status ──────────────────────────────────
     if (status !== undefined) {
-        const supabase = createServiceClient()
+        if (!isAdmin) {
+            return NextResponse.json({ erro: 'Apenas administradores podem alterar o status de filiais' }, { status: 403 })
+        }
+
+        const mappedStatus = status === 'aprovado' ? 'ativo' : (status === 'reprovado' ? 'reprovado' : 'pendente')
 
         const { error: profileError } = await supabase
             .from('profiles')
             .update({
-                status: status === 'aprovado' ? 'ativo' : (status === 'reprovado' ? 'reprovado' : 'pendente'),
+                status: mappedStatus,
                 updated_at: new Date().toISOString()
             })
             .eq('id', id)
@@ -56,7 +72,7 @@ export async function PATCH(request, { params }) {
         const { error: filialError } = await supabase
             .from('filiais')
             .update({
-                status: status === 'aprovado' ? 'ativo' : (status === 'reprovado' ? 'reprovado' : 'pendente'),
+                status: mappedStatus,
                 motivo_reprovacao: status === 'reprovado' ? motivo_reprovacao : null,
                 updated_at: new Date().toISOString()
             })
@@ -81,19 +97,11 @@ export async function PATCH(request, { params }) {
         })
     }
 
-    // ── Modo Filial: auto-edição autenticada ───────────────────────────────
+    // ── Modo Filial: auto-edição autenticada (ou Admin) ────────────────────
     try {
-        const client = createClient()
-        const { data: { user: currentUser } } = await client.auth.getUser()
-
-        if (!currentUser) {
-            return NextResponse.json({ erro: 'Não autorizado' }, { status: 401 })
-        }
-        if (currentUser.id !== id) {
+        if (!isAdmin && user.id !== id) {
             return NextResponse.json({ erro: 'Acesso negado' }, { status: 403 })
         }
-
-        const supabase = createServiceClient()
 
         // Campos que vão para a tabela filiais
         const filialUpdate = {}
@@ -150,10 +158,24 @@ export async function PATCH(request, { params }) {
     }
 }
 
-// DELETE /api/filiais/[id] - Soft delete: muda status para desfiliado
+// DELETE /api/filiais/[id] - Soft delete: muda status para desfiliado (Admin apenas)
 export async function DELETE(request, { params }) {
     const { id } = params
-    const supabase = createServiceClient()
+    const { user, profile, supabase } = await getAuthContext()
+    if (!user) return NextResponse.json({ erro: 'Não autorizado' }, { status: 401 })
+    if (!profile || profile.tipo !== 'admin') {
+        return NextResponse.json({ erro: 'Apenas administradores podem desfiliar filiais' }, { status: 403 })
+    }
+
+    const { data: targetFilial } = await supabase
+        .from('filiais')
+        .select('id')
+        .eq('id', id)
+        .maybeSingle()
+
+    if (!targetFilial) {
+        return NextResponse.json({ erro: 'Filial não encontrada' }, { status: 404 })
+    }
 
     const { error: profileError } = await supabase
         .from('profiles')

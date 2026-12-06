@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import { createClient, createServiceClient } from '@/lib/supabase-server'
 import { NextResponse } from 'next/server'
 
@@ -54,7 +55,11 @@ export async function GET(request) {
 
     if (status) query = query.eq('status', status)
     if (search) {
-        query = query.or(`cpf.ilike.%${search}%,email.ilike.%${search}%,cidade.ilike.%${search}%,nome_professor.ilike.%${search}%`)
+        // Sanitiza caracteres reservados do filtro PostgREST
+        const safeSearch = search.replace(/[%(),.*]/g, '').trim()
+        if (safeSearch) {
+            query = query.or(`cpf.ilike.%${safeSearch}%,email.ilike.%${safeSearch}%,cidade.ilike.%${safeSearch}%,nome_professor.ilike.%${safeSearch}%`)
+        }
     }
 
     // Apply pagination range
@@ -106,11 +111,8 @@ export async function POST(request) {
         return NextResponse.json({ erro: 'Nome, Email e CPF são obrigatórios' }, { status: 400 })
     }
 
-    // Generate unique federation registration code
-    const registro = `GRKK-${new Date().getFullYear()}-${String(Math.floor(Math.random() * 100000)).padStart(5, '0')}`
-
-    // Generate temporary password
-    const senhaTemporaria = Math.random().toString(36).slice(-8) + 'A1!'
+    // Generate cryptographically secure temporary password
+    const senhaTemporaria = crypto.randomBytes(6).toString('base64url') + 'A1!'
 
     // Create the user account in Supabase Auth
     const { data: authData, error: authError } = await supabase.auth.admin.createUser({
@@ -150,7 +152,6 @@ export async function POST(request) {
             uf: body.uf,
             nome_professor: body.nome_professor,
             modalidades: body.modalidades || [],
-            senha_temporaria: senhaTemporaria,
             status: 'ativo',
             updated_at: new Date().toISOString()
         })

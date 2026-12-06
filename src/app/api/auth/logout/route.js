@@ -19,11 +19,11 @@ export async function POST() {
             await serviceClient.from('audit_logs').insert({
                 user_id: user.id,
                 user_name: profile?.nome || 'Usuario',
-                acao: 'LOGOUT',
+                action: 'LOGOUT',
                 tabela: 'profiles',
                 registro_id: user.id,
                 target: user.email,
-                descricao: `Logout efetuado por ${profile?.nome || 'Usuario'}`
+                description: `Logout efetuado por ${profile?.nome || 'Usuario'}`
             })
         }
 

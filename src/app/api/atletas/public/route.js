@@ -1,4 +1,5 @@
-import { createServiceClient } from '@/lib/supabase-server'
+import crypto from 'crypto'
+import { createServiceClient, escapeHtml } from '@/lib/supabase-server'
 import { NextResponse } from 'next/server'
 
 // POST /api/atletas/public - Self-registration for athletes
@@ -10,13 +11,17 @@ export async function POST(request) {
         return NextResponse.json({ erro: 'Nome, Email e Senha são obrigatórios' }, { status: 400 })
     }
 
+    if (String(body.senha).length < 6) {
+        return NextResponse.json({ erro: 'A senha deve ter pelo menos 6 caracteres' }, { status: 400 })
+    }
+
     // Use provided CPF or generate unique temporary CPF if not provided
-    const providedCpf = body.cpf ? body.cpf.replace(/\D/g, '') : null;
-    const tempCpf = 'TEMP-' + Math.floor(Math.random() * 1e12) + '-' + Date.now();
-    const finalCpf = providedCpf || tempCpf;
+    const providedCpf = body.cpf ? body.cpf.replace(/\D/g, '') : null
+    const tempCpf = 'TEMP-' + crypto.randomBytes(6).toString('hex') + '-' + Date.now()
+    const finalCpf = providedCpf || tempCpf
 
     // Generate unique federation registration code
-    const registro = `GRKK-${new Date().getFullYear()}-${String(Math.floor(Math.random() * 100000)).padStart(5, '0')}`
+    const registro = `GRKK-${new Date().getFullYear()}-${String(crypto.randomInt(100000)).padStart(5, '0')}`
 
     // Create the user account in Supabase Auth
     const { data: authData, error: authError } = await supabase.auth.admin.createUser({
@@ -106,20 +111,20 @@ export async function POST(request) {
                                 text: `Olá ${admin.nome || 'Administrador'},\n\nO atleta ${body.nome} realizou um cadastro no portal e aguarda sua aprovação.\n\nE-mail do atleta: ${body.email}\nTelefone: ${body.telefone || 'Não informado'}\n\nAcesse o painel de aprovações para gerenciar esta solicitação.\n\nAtenciosamente,\nAssociação Goju-Ryu Karate Kai`,
                                 html: `<div style="font-family: sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; border: 1px solid #eee; padding: 20px; border-radius: 8px;">
                                     <h2 style="color: #c8a96e; border-bottom: 2px solid #c8a96e; padding-bottom: 10px; margin-top: 0;">Nova Solicitação de Cadastro</h2>
-                                    <p>Olá, <strong>${admin.nome || 'Administrador'}</strong>,</p>
+                                    <p>Olá, <strong>${escapeHtml(admin.nome || 'Administrador')}</strong>,</p>
                                     <p>Um novo atleta realizou o cadastro no portal da federação e está aguardando aprovação:</p>
                                     <table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
                                         <tr>
                                             <td style="padding: 8px; border-bottom: 1px solid #eee; font-weight: bold; width: 120px;">Nome:</td>
-                                            <td style="padding: 8px; border-bottom: 1px solid #eee;">${body.nome}</td>
+                                            <td style="padding: 8px; border-bottom: 1px solid #eee;">${escapeHtml(body.nome)}</td>
                                         </tr>
                                         <tr>
                                             <td style="padding: 8px; border-bottom: 1px solid #eee; font-weight: bold;">E-mail:</td>
-                                            <td style="padding: 8px; border-bottom: 1px solid #eee;">${body.email}</td>
+                                            <td style="padding: 8px; border-bottom: 1px solid #eee;">${escapeHtml(body.email)}</td>
                                         </tr>
                                         <tr>
                                             <td style="padding: 8px; border-bottom: 1px solid #eee; font-weight: bold;">Telefone:</td>
-                                            <td style="padding: 8px; border-bottom: 1px solid #eee;">${body.telefone || 'Não informado'}</td>
+                                            <td style="padding: 8px; border-bottom: 1px solid #eee;">${escapeHtml(body.telefone || 'Não informado')}</td>
                                         </tr>
                                     </table>
                                     <p style="margin-top: 30px;">

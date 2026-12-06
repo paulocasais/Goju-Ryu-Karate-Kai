@@ -18,10 +18,10 @@ BEGIN
   ELSIF new.tipo = 'atleta' THEN
     INSERT INTO public.atletas (id, email, status, cpf)
     VALUES (
-      new.id, 
-      new.email, 
-      'ativo', -- Atletas são criados como ativos por padrão
-      COALESCE(user_meta->>'cpf', '00000000000')
+      new.id,
+      new.email,
+      COALESCE(new.status, 'pendente'),
+      COALESCE(NULLIF(user_meta->>'cpf', ''), 'TEMP-' || new.id::text)
     )
     ON CONFLICT (id) DO NOTHING;
   END IF;

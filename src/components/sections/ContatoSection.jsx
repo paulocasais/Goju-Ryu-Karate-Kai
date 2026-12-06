@@ -74,7 +74,7 @@ export default function ContatoSection() {
                 <Phone size={18} className="text-primary flex-shrink-0" />
                 <h4 className="font-cinzel text-white text-sm tracking-wider">Telefone</h4>
               </div>
-              <a href="tel:+55" className="text-gray-400 text-sm pl-8 hover:text-primary transition-colors">
+              <a href="tel:+5571900000000" className="text-gray-400 text-sm pl-8 hover:text-primary transition-colors">
                 (71) 9 0000-0000
               </a>
             </div>
@@ -83,9 +83,9 @@ export default function ContatoSection() {
                 <Mail size={18} className="text-primary flex-shrink-0" />
                 <h4 className="font-cinzel text-white text-sm tracking-wider">E-mail</h4>
               </div>
-              <a href="mailto:contato@gojoryukaratekai.com.br"
+              <a href="mailto:contato@gojuryukaratekai.com.br"
                 className="text-gray-400 text-sm pl-8 hover:text-primary transition-colors break-all">
-                contato@gojoryukaratekai.com.br
+                contato@gojuryukaratekai.com.br
               </a>
             </div>
 
